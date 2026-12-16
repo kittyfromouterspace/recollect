@@ -579,16 +579,17 @@ defmodule Recollect.Search.Vector do
     {filter_sql, filter_params} = build_entry_filters_pg(filters)
 
     search_terms = String.split(query_text, " ", trim: true)
+    {owner_cond, owner_params} = owner_filter(owner_id, "$", 2)
+    params = [Recollect.Util.uuid_to_bin(scope_id) | owner_params]
 
     like_conditions =
       search_terms
       |> Enum.with_index()
       |> Enum.map_join(" AND ", fn {_term, idx} ->
-        param_idx = 3 + idx * 2
+        param_idx = 1 + length(params) + idx * 2
         "(me.content ILIKE $#{param_idx} OR me.summary ILIKE $#{param_idx + 1})"
       end)
 
-    params = [Recollect.Util.uuid_to_bin(scope_id), Recollect.Util.uuid_to_bin(owner_id)]
     param_terms = Enum.flat_map(search_terms, fn t -> ["%" <> t <> "%", "%" <> t <> "%"] end)
 
     sql = """
@@ -600,7 +601,7 @@ defmodule Recollect.Search.Vector do
       1.0 AS score
     FROM recollect_entries me
     WHERE me.scope_id = $1
-      AND me.owner_id = $2
+      #{owner_cond}
       AND me.entry_type != 'archived'
       AND me.deleted_at IS NULL
       AND (#{like_conditions})
@@ -617,16 +618,17 @@ defmodule Recollect.Search.Vector do
     {filter_sql, filter_params} = build_entry_filters_sqlite(filters)
 
     search_terms = String.split(query_text, " ", trim: true)
+    {owner_cond, owner_params} = owner_filter(owner_id, "?", 2)
+    params = [Recollect.Util.uuid_to_bin(scope_id) | owner_params]
 
     like_conditions =
       search_terms
       |> Enum.with_index()
       |> Enum.map_join(" AND ", fn {_term, idx} ->
-        param_idx = 3 + idx * 2
+        param_idx = 1 + length(params) + idx * 2
         "(me.content LIKE ?#{param_idx} OR me.summary LIKE ?#{param_idx + 1})"
       end)
 
-    params = [Recollect.Util.uuid_to_bin(scope_id), Recollect.Util.uuid_to_bin(owner_id)]
     param_terms = Enum.flat_map(search_terms, fn t -> ["%" <> t <> "%", "%" <> t <> "%"] end)
 
     sql = """
@@ -638,7 +640,7 @@ defmodule Recollect.Search.Vector do
       1.0 AS score
     FROM recollect_entries me
     WHERE me.scope_id = ?
-      AND me.owner_id = ?
+      #{owner_cond}
       AND me.entry_type != 'archived'
       AND me.deleted_at IS NULL
       AND (#{like_conditions})
@@ -649,6 +651,15 @@ defmodule Recollect.Search.Vector do
 
     {sql, params ++ param_terms ++ filter_params}
   end
+
+  # Entries written without an owner_id (AgentForge memory) are scoped by
+  # scope_id alone; only bind the owner predicate when the caller gave one.
+  defp owner_filter(nil, _placeholder, _param_num), do: {"", []}
+
+  defp owner_filter(owner_id, "$", param_num),
+    do: {"AND me.owner_id = $#{param_num}", [Recollect.Util.uuid_to_bin(owner_id)]}
+
+  defp owner_filter(owner_id, "?", _param_num), do: {"AND me.owner_id = ?", [Recollect.Util.uuid_to_bin(owner_id)]}
 
   defp entities_query(:postgres, _adapter, embedding_str, owner_id, limit) do
     sql = """

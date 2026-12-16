@@ -1,6 +1,7 @@
 defmodule Recollect.SearchFallbackTest do
   use Recollect.DataCase, async: false
 
+  alias Recollect.Embedding.FailingMock
 
   @items [
     %{kind: :entry, id: "kw-1", content: "The deploy script runs database migrations first.", entry_type: "note"},
@@ -87,6 +88,61 @@ defmodule Recollect.SearchFallbackTest do
       assert is_map(context)
       assert Map.has_key?(context, :resolved_mode)
       assert context.resolved_mode in [:vector, :keyword_fallback, :both]
+    end
+
+    test "embedding provider failure degrades to keyword search instead of raising", %{
+      scope_id: scope_id,
+      owner_id: owner_id
+    } do
+      orig = Application.get_env(:recollect, :embedding)
+
+      Application.put_env(:recollect, :embedding,
+        provider: FailingMock,
+        credentials_fn: fn -> %{api_key: "test-key", dimensions: 1536} end
+      )
+
+      try do
+        assert Recollect.Config.embedding_enabled?()
+
+        assert {:ok, context} =
+                 Recollect.search("deploy script",
+                   scope_id: scope_id,
+                   owner_id: owner_id,
+                   mode: :hybrid
+                 )
+
+        assert context.resolved_mode == :keyword_fallback
+        assert Enum.any?(context.entries, &((&1["content"] || &1[:content]) =~ "deploy"))
+      after
+        Application.put_env(:recollect, :embedding, orig)
+      end
+    end
+
+    test "keyword fallback works for ownerless entries (AgentForge memory)", %{
+      scope_id: scope_id
+    } do
+      Fixtures.entry(scope_id: scope_id, owner_id: nil, content: "ownerless deploy script note")
+
+      orig = Application.get_env(:recollect, :embedding)
+
+      Application.put_env(:recollect, :embedding,
+        provider: FailingMock,
+        credentials_fn: fn -> %{api_key: "test-key", dimensions: 1536} end
+      )
+
+      try do
+        assert {:ok, context} =
+                 Recollect.search("ownerless deploy", scope_id: scope_id, mode: :vector)
+
+        assert context.resolved_mode == :keyword_fallback
+
+        assert Enum.any?(
+                 context.entries,
+                 &((&1["content"] || &1[:content]) =~ "ownerless deploy")
+               )
+      after
+        Application.put_env(:recollect, :embedding, orig)
+      end
     end
   end
 end

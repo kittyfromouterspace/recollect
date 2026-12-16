@@ -70,42 +70,78 @@ defmodule Recollect.Search do
     # MEM-038: keyword fallback config
     keyword_fallback_enabled = Keyword.get(opts, :keyword_fallback, Keyword.get(retrieval_cfg, :keyword_fallback, true))
 
-    # Candidate generation: vector search
-    {:ok, vector_results} = Vector.search(query_text, opts)
+    # Candidate generation: vector search. An embedding-provider failure
+    # (e.g. HTTP 402/429) must degrade to keyword fallback, not raise a
+    # MatchError out of search and crash the caller (the agent's run).
+    {vector_results, embedding_error} =
+      case vector_search(query_text, opts) do
+        {:ok, results} when is_list(results) ->
+          {results, nil}
+
+        {:error, reason} ->
+          Logger.warning("Recollect vector search unavailable (#{inspect(reason)}) — degrading to keyword search")
+
+          Recollect.Telemetry.event([:recollect, :search, :vector, :error], %{
+            reason: inspect(reason)
+          })
+
+          {[], reason}
+
+        other ->
+          Logger.warning(
+            "Recollect vector search returned unexpected result (#{inspect(other)}) — degrading to keyword search"
+          )
+
+          {[], {:unexpected_result, other}}
+      end
 
     # Separate by type
     chunks = Enum.filter(vector_results, &(&1[:result_type] == :chunk))
     entries = Enum.filter(vector_results, &(&1[:result_type] == :entry))
 
-    # MEM-038: keyword fallback when embeddings disabled or vector recall is poor
+    # MEM-038: keyword fallback when embeddings disabled, unavailable, or
+    # vector recall is poor.
+    embeddings_disabled = Config.embedding_credentials() == :disabled
+    vector_entry_count = length(entries)
+    threshold = div(limit, 3)
+
+    fallback_reason =
+      cond do
+        embedding_error != nil -> :embedding_error
+        embeddings_disabled -> :embeddings_disabled
+        vector_entry_count < threshold -> :poor_vector_recall
+        true -> nil
+      end
+
     {resolved_mode, keyword_entries} =
-      if keyword_fallback_enabled do
-        embeddings_disabled = Config.embedding_credentials() == :disabled
-        vector_entry_count = length(entries)
-        threshold = div(limit, 3)
+      if keyword_fallback_enabled and fallback_reason != nil do
+        case Vector.keyword_search_entries(query_text, opts[:scope_id], opts[:owner_id], limit: limit) do
+          {:ok, kw_results} ->
+            # Telemetry: fallback event
+            Recollect.Telemetry.event([:recollect, :search, :fallback], %{
+              result_count: length(kw_results),
+              reason: fallback_reason,
+              vector_count: vector_entry_count,
+              threshold: threshold
+            })
 
-        if embeddings_disabled or vector_entry_count < threshold do
-          case Vector.keyword_search_entries(query_text, opts[:scope_id], opts[:owner_id], limit: limit) do
-            {:ok, kw_results} ->
-              # Telemetry: fallback event
-              Recollect.Telemetry.event([:recollect, :search, :fallback], %{
-                result_count: length(kw_results),
-                reason: if(embeddings_disabled, do: :embeddings_disabled, else: :poor_vector_recall),
-                vector_count: vector_entry_count,
-                threshold: threshold
-              })
+            mode =
+              if fallback_reason in [:embeddings_disabled, :embedding_error],
+                do: :keyword_fallback,
+                else: :both
 
-              mode = if embeddings_disabled, do: :keyword_fallback, else: :both
-              {mode, kw_results}
+            {mode, kw_results}
 
-            {:error, _} ->
-              {:vector, []}
-          end
-        else
-          {:vector, []}
+          {:error, _} ->
+            mode =
+              if fallback_reason in [:embeddings_disabled, :embedding_error],
+                do: :keyword_fallback,
+                else: :vector
+
+            {mode, []}
         end
       else
-        {:vector, []}
+        {if(embedding_error == nil, do: :vector, else: :keyword_fallback), []}
       end
 
     # Merge: vector entries first, keyword entries appended (deduped by id)
@@ -337,6 +373,14 @@ defmodule Recollect.Search do
 
   defp resolved_tier?(opts) do
     Keyword.get(opts, :tier, :both) in [:full, :both]
+  end
+
+  defp vector_search(query_text, opts) do
+    Vector.search(query_text, opts)
+  rescue
+    e -> {:error, {:exception, Exception.message(e)}}
+  catch
+    kind, reason -> {:error, {kind, reason}}
   end
 
   # Normalize candidate maps for RRF fusion.
