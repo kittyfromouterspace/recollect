@@ -101,6 +101,44 @@ its original semantics (no extra `IF NOT EXISTS` wrapping is added).
   `config :recollect, retrieval: [keyword_fallback: false]` and
   `config :recollect, retrieval: [rerank: false]`.
 
+## v1.0.3 — embedding-provider failures degrade instead of raising
+
+Before v1.0.3, `Recollect.Search.search/2` pattern-matched
+`Vector.search/2` against `{:ok, results}`. When the embedding provider
+failed (HTTP 402 "Insufficient credits", 429 rate limits, timeouts, DNS),
+`Vector.search/2` returned `{:error, reason}` and search raised a
+`MatchError` into the caller — in AgentForge that crashed the agent run.
+v1.0.3 changes search to:
+
+- rescue/catch vector-search errors and degrade to the keyword fallback
+  (`resolved_mode: :keyword_fallback`) instead of raising; results may be
+  empty, but the call still returns `{:ok, context_pack}`;
+- emit `[:recollect, :search, :vector, :error]` with `%{reason: ...}`, plus
+  the existing `[:recollect, :search, :fallback]` event with
+  `reason: :embedding_error`;
+- allow `owner_id: nil` in keyword searches, so entries written without an
+  owner (AgentForge memory) are matched by `scope_id` alone.
+
+Hosts that added their own rescue around search can keep it; this makes the
+degraded behavior part of the library. The existing kill switch still
+applies: `config :recollect, retrieval: [keyword_fallback: false]` disables
+the keyword leg, and search then returns no items on provider failure —
+still without raising.
+
+Two other bugs fixed in v1.0.3:
+
+- **Git learner dropped multi-line commits:** `Recollect.Learner.Git`
+  previously split `git log` output on `\n` and `|`, so any commit with a
+  multi-line body (or a `|` in its message) failed to parse and was silently
+  skipped by `Learning.Pipeline.run/1`. It now uses ASCII unit/record
+  separators, so multi-line commit messages are learned normally.
+- **Migration manifest versions:** `add_document_summary_embedding`
+  (`20260903000002`) and `add_relation_triplet_embedding` (`20260903000003`)
+  carried `20260903000001` in `priv/recollect_migrations.manifest.json`,
+  which broke `mix recollect.gen.upgrade` ranges spanning them. Hosts that
+  already mirror those migrations can leave their schemas as-is; hosts
+  generating a new upgrade mirror should use `1.0.3`.
+
 ## Gotchas hit during the v1.0 upgrade
 
 - **Partially-applied mirrors:** a host's generator output or earlier hand

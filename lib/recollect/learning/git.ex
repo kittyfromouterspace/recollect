@@ -155,15 +155,21 @@ defmodule Recollect.Learner.Git do
 
   # Private implementation
 
+  # ASCII unit separator (\x1F) between fields and record separator (\x1E)
+  # between commits: commit bodies routinely contain newlines and `|`, which
+  # broke line/pipe splitting and silently dropped multi-line commits.
+  @field_sep "\x1F"
+  @record_sep "\x1E"
+
   defp git_log(since) do
     # Get commits since the given date with full message
-    format = "%H|%s|%b|%an|%D"
+    format = "%H#{@field_sep}%s#{@field_sep}%b#{@field_sep}%an#{@field_sep}%D#{@record_sep}"
 
     case System.cmd("git", ["log", "--since=#{since}", "--pretty=format:#{format}", "--all"], stderr_to_stdout: true) do
       {output, 0} when output != "" ->
         commits =
           output
-          |> String.split("\n", trim: true)
+          |> String.split(@record_sep, trim: true)
           |> Enum.map(&parse_commit/1)
           |> Enum.reject(&is_nil/1)
 
@@ -177,11 +183,11 @@ defmodule Recollect.Learner.Git do
     end
   end
 
-  defp parse_commit(line) do
-    case String.split(line, "|", parts: 5) do
+  defp parse_commit(record) do
+    case String.split(record, @field_sep, parts: 5) do
       [sha, subject, body, author, refs] ->
         %{
-          sha: sha,
+          sha: String.trim(sha),
           subject: String.trim(subject),
           body: String.trim(body),
           author: String.trim(author),

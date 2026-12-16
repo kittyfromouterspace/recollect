@@ -91,7 +91,7 @@
       ]
     },
     {
-      "version": "20260903000001",
+      "version": "20260903000002",
       "name": "add_document_summary_embedding",
       "module": "Recollect.Repo.Migrations.AddDocumentSummaryEmbedding",
       "creates": [],
@@ -100,7 +100,7 @@
       ]
     },
     {
-      "version": "20260903000002",
+      "version": "20260903000003",
       "name": "add_relation_triplet_embedding",
       "module": "Recollect.Repo.Migrations.AddRelationTripletEmbedding",
       "creates": [],

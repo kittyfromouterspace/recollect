@@ -104,4 +104,43 @@ defmodule Recollect.LearningTest do
       assert {:ok, %{results: _}} = result
     end
   end
+
+  describe "Recollect.Learner.Git.fetch_since/2" do
+    test "parses commits with multi-line bodies and pipe characters" do
+      tmp = Path.join(System.tmp_dir!(), "recollect-git-test-#{System.unique_integer([:positive])}")
+      File.mkdir_p!(tmp)
+
+      on_exit(fn -> File.rm_rf!(tmp) end)
+
+      git!(tmp, ["init", "-q", "-b", "main"])
+      File.write!(Path.join(tmp, "note.txt"), "hello")
+      git!(tmp, ["add", "note.txt"])
+
+      body = "First line of body.\n\nDetails with a | pipe and\ntrailing newline.\n"
+
+      git!(tmp, [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "-q",
+        "--no-gpg-sign",
+        "-m",
+        "fix(search): handle multi-line bodies",
+        "-m",
+        body
+      ])
+
+      assert {:ok, [commit]} = File.cd!(tmp, fn -> Git.fetch_since("2000-01-01", "scope") end)
+      assert commit.subject == "fix(search): handle multi-line bodies"
+      assert commit.body =~ "Details with a | pipe"
+      assert commit.branch == "main"
+    end
+
+    defp git!(dir, args) do
+      {out, 0} = System.cmd("git", args, cd: dir, stderr_to_stdout: true)
+      out
+    end
+  end
 end
