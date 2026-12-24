@@ -115,8 +115,7 @@ defmodule Mix.Tasks.Recollect.Gen.Upgrade do
     down_requires =
       range
       |> Enum.reverse()
-      |> Enum.map(fn m -> inspect(migration_filename(m)) end)
-      |> Enum.join(",\n")
+      |> Enum.map_join(",\n", fn m -> inspect(migration_filename(m)) end)
 
     down_delegations =
       range

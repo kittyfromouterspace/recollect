@@ -1,7 +1,6 @@
 defmodule Recollect.DreamVerifyTest do
   use Recollect.DataCase, async: false
 
-
   alias Recollect.Config
   alias Recollect.Dream
   alias Recollect.Dream.Verify

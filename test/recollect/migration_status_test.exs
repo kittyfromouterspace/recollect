@@ -7,7 +7,7 @@ defmodule Recollect.MigrationStatusTest do
 
   describe "manifest" do
     test "every manifest version matches an actual migration file" do
-      manifest = File.read!(@manifest_path) |> Jason.decode!()
+      manifest = @manifest_path |> File.read!() |> Jason.decode!()
       files = File.ls!(Path.join([:code.priv_dir(:recollect), "repo", "migrations"]))
 
       Enum.each(manifest["migrations"], fn m ->
@@ -92,8 +92,8 @@ defmodule Recollect.MigrationStatusTest do
 
   describe "analyze_tables" do
     test "reports all manifest tables present in test DB" do
-      manifest = File.read!(@manifest_path) |> Jason.decode!()
-      results = Mix.Tasks.Recollect.MigrationStatus.analyze_tables(manifest, Recollect.Config.repo())
+      manifest = @manifest_path |> File.read!() |> Jason.decode!()
+      results = MigrationStatus.analyze_tables(manifest, Recollect.Config.repo())
 
       assert results != []
       assert Enum.all?(results, &(&1.status == :applied))
@@ -102,11 +102,17 @@ defmodule Recollect.MigrationStatusTest do
     test "flags a missing table" do
       manifest = %{
         "migrations" => [
-          %{"version" => "1", "name" => "x", "module" => "X", "creates" => ["recollect_nonexistent_table"], "alters" => []}
+          %{
+            "version" => "1",
+            "name" => "x",
+            "module" => "X",
+            "creates" => ["recollect_nonexistent_table"],
+            "alters" => []
+          }
         ]
       }
 
-      results = Mix.Tasks.Recollect.MigrationStatus.analyze_tables(manifest, Recollect.Config.repo())
+      results = MigrationStatus.analyze_tables(manifest, Recollect.Config.repo())
       missing = Enum.find(results, &(&1.table == "recollect_nonexistent_table"))
       assert missing.status == :missing
     end

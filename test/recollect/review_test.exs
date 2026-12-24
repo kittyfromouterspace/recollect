@@ -1,7 +1,6 @@
 defmodule Recollect.ReviewTest do
   use Recollect.DataCase, async: false
 
-
   alias Recollect.Config
   alias Recollect.Knowledge
   alias Recollect.Review
