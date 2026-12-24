@@ -101,6 +101,29 @@ its original semantics (no extra `IF NOT EXISTS` wrapping is added).
   `config :recollect, retrieval: [keyword_fallback: false]` and
   `config :recollect, retrieval: [rerank: false]`.
 
+## v1.0.4 — keyword results no longer crash the context formatter
+
+Before v1.0.4, the keyword fallback (`Vector.keyword_search_entries`)
+selected `1.0 AS score`. Postgres types that literal `numeric`, so Postgrex
+returned a `%Decimal{}`, and `Recollect.Search.ContextFormatter.format/1`
+raised `ArithmeticError` (`bad argument in arithmetic expression`) on the
+first keyword entry. Every search that returned keyword-fallback entries
+crashed when formatted. A host with no embedding provider configured
+(`credentials_fn` returning `:disabled`) searches keyword-only, so for it
+that was every search. The bug is older than v1.0.3; v1.0.1 has it too.
+
+v1.0.4:
+
+- the Postgres keyword query selects `1.0::float8 AS score`, so keyword
+  entries carry a float like vector entries do (SQLite already returned a
+  float);
+- `ContextFormatter` formats a float, an integer or a `Decimal` score, and
+  anything else as `0.0`, so one odd row can no longer crash a whole context
+  pack.
+
+No migration and no API change. Hosts that wrapped `format/1` in a rescue can
+keep it.
+
 ## v1.0.3 — embedding-provider failures degrade instead of raising
 
 Before v1.0.3, `Recollect.Search.search/2` pattern-matched
