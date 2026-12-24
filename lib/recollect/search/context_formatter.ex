@@ -274,18 +274,26 @@ defmodule Recollect.Search.ContextFormatter do
       entries
       |> Enum.with_index(1)
       |> Enum.map_join("\n", fn {entry, idx} ->
-        score = entry["score"] || entry[:score] || 0.0
+        score = to_score(entry["score"] || entry[:score])
         content = entry["content"] || entry[:content] || ""
         summary = entry["summary"] || entry[:summary]
         type = entry["entry_type"] || entry[:entry_type] || "note"
         display = summary || String.slice(content, 0, 200)
-        "[#{idx}] [#{type}] (score: #{Float.round(score / 1, 3)}) #{display}"
+        "[#{idx}] [#{type}] (score: #{Float.round(score, 3)}) #{display}"
       end)
 
     acc ++ ["## Relevant Knowledge\n#{text}"]
   end
 
   defp maybe_add_entries(acc, _), do: acc
+
+  # B-59: a score can come back from SQL as a float, an integer or a
+  # %Decimal{} (Postgres numeric literals). One odd row must not crash the
+  # whole context pack, so anything non-numeric formats as 0.0.
+  defp to_score(score) when is_float(score), do: score
+  defp to_score(score) when is_integer(score), do: score / 1
+  defp to_score(%Decimal{} = score), do: Decimal.to_float(score)
+  defp to_score(_), do: 0.0
 
   defp maybe_add_related(acc, related) when is_list(related) and related != [] do
     text =

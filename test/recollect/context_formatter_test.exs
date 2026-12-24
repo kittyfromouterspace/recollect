@@ -139,4 +139,22 @@ defmodule Recollect.ContextFormatterTest do
       assert meta.truncated == false
     end
   end
+
+  describe "format/1 entry scores (B-59)" do
+    defp entry_with_score(score),
+      do: %{entries: [%{"content" => "Deploy checklist.", "entry_type" => "note", "score" => score}]}
+
+    test "a Decimal score is formatted, not raised on" do
+      assert ContextFormatter.format(entry_with_score(Decimal.new("1.0"))) =~ "(score: 1.0) Deploy checklist."
+    end
+
+    test "an integer score is formatted as a float" do
+      assert ContextFormatter.format(entry_with_score(1)) =~ "(score: 1.0) Deploy checklist."
+    end
+
+    test "a missing or non-numeric score falls back to 0.0" do
+      assert ContextFormatter.format(entry_with_score(nil)) =~ "(score: 0.0) Deploy checklist."
+      assert ContextFormatter.format(entry_with_score("high")) =~ "(score: 0.0) Deploy checklist."
+    end
+  end
 end
