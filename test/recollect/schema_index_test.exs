@@ -1,7 +1,6 @@
 defmodule Recollect.SchemaIndexTest do
   use Recollect.DataCase, async: false
 
-
   alias Recollect.Config
   alias Recollect.Schema.Entry
   alias Recollect.SchemaIndex
