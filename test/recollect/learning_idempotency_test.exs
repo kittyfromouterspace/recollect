@@ -275,13 +275,19 @@ defmodule Recollect.LearningIdempotencyTest do
       scope_id = Fixtures.scope_id()
       owner_id = Fixtures.owner_id()
 
+      # Its own repo with one fresh commit: learning from Recollect's own
+      # history failed whenever that had no commit in the last 7 days (B-59).
+      repo = git_repo_with_commit!()
+
       assert {:ok, %{results: _}} =
-               Pipeline.run(
-                 scope_id: scope_id,
-                 owner_id: owner_id,
-                 sources: [Git],
-                 since: "7 days ago"
-               )
+               File.cd!(repo, fn ->
+                 Pipeline.run(
+                   scope_id: scope_id,
+                   owner_id: owner_id,
+                   sources: [Git],
+                   since: "7 days ago"
+                 )
+               end)
 
       entries = Config.repo().all(from(e in Entry, where: e.scope_id == ^scope_id))
       assert entries != []
@@ -413,5 +419,32 @@ defmodule Recollect.LearningIdempotencyTest do
 
     body = Enum.map_join(lines, "\n", &Jason.encode!/1)
     File.write!(Path.join(dir, "rollout-2026-01-01T00-00-00-#{name}.jsonl"), body)
+  end
+
+  defp git_repo_with_commit! do
+    dir = Path.join(System.tmp_dir!(), "recollect-learning-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf!(dir) end)
+
+    git = fn args -> {_, 0} = System.cmd("git", args, cd: dir, stderr_to_stdout: true) end
+    git.(["init", "-q", "-b", "main"])
+    File.write!(Path.join(dir, "deploy.md"), "Run migrations before the swap.")
+    git.(["add", "deploy.md"])
+
+    git.([
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "-q",
+      "--no-gpg-sign",
+      "-m",
+      "fix(deploy): run migrations before the blue/green swap",
+      "-m",
+      "The swap failed when the schema lagged behind the code."
+    ])
+
+    dir
   end
 end
