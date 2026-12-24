@@ -41,6 +41,33 @@ defmodule Recollect.SearchFallbackTest do
       end
     end
 
+    # B-59: Postgres returned the keyword score literal as numeric, i.e. a
+    # %Decimal{}, and ContextFormatter's arithmetic on it raised.
+    test "keyword fallback entries carry a float score and format", %{
+      scope_id: scope_id,
+      owner_id: owner_id
+    } do
+      orig = Application.get_env(:recollect, :embedding)
+      Application.put_env(:recollect, :embedding, provider: nil)
+
+      try do
+        {:ok, context} =
+          Recollect.search("deploy script", scope_id: scope_id, owner_id: owner_id, mode: :hybrid)
+
+        assert context.entries != []
+
+        for entry <- context.entries do
+          assert is_float(entry["score"] || entry[:score])
+        end
+
+        text = Recollect.Search.ContextFormatter.format(context)
+        assert text =~ "## Relevant Knowledge"
+        assert text =~ "deploy script"
+      after
+        Application.put_env(:recollect, :embedding, orig)
+      end
+    end
+
     test "keyword fallback respects scope isolation", %{
       scope_id: scope_id,
       owner_id: owner_id

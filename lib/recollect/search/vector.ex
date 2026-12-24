@@ -598,7 +598,7 @@ defmodule Recollect.Search.Vector do
       me.metadata, me.confidence, me.inserted_at,
       me.half_life_days, me.pinned, me.emotional_valence, me.access_count,
       me.last_accessed_at, me.context_hints, me.scope_id,
-      1.0 AS score
+      1.0::float8 AS score
     FROM recollect_entries me
     WHERE me.scope_id = $1
       #{owner_cond}
